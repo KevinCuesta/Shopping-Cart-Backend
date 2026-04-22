@@ -6,7 +6,17 @@ const { Pool } = require('pg');
 const app = express();
 
 // Fixed UUID for guest user
-const GUEST_USER_ID = '00000000-0000-0000-0000-000000000001';
+const GUEST_USER_ID = process.env.GUEST_USER_ID || '00000000-0000-0000-0000-000000000001';
+
+const isValidUUID = (value) => {
+  return typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+};
+
+const userExists = async (client, id) => {
+  if (!isValidUUID(id)) return false;
+  const result = await client.query('SELECT 1 FROM security.users WHERE id = $1', [id]);
+  return result.rowCount > 0;
+};
 
 // Middleware
 app.use(cors({
@@ -70,8 +80,22 @@ app.post('/api/checkout', async (req, res) => {
     try {
       await client.query('BEGIN');
 
-      // Generate UUID for guest user if not provided
-      const finalUserId = userId || GUEST_USER_ID;
+      let finalUserId = GUEST_USER_ID;
+      const guestExists = await userExists(client, GUEST_USER_ID);
+      if (!guestExists) {
+        throw new Error(`Guest user ${GUEST_USER_ID} does not exist in security.users`);
+      }
+
+      if (userId && isValidUUID(userId)) {
+        const userFound = await userExists(client, userId);
+        if (userFound) {
+          finalUserId = userId;
+        } else {
+          console.warn(`User ${userId} not found, using guest user ${GUEST_USER_ID}`);
+        }
+      } else if (userId) {
+        console.warn(`Invalid userId received, using guest user: ${userId}`);
+      }
 
       // Calculate total
       let total = 0;
